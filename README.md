@@ -5,9 +5,12 @@ Image captioning with a Vision Transformer encoder and an autoregressive Transfo
 ## Setup
 
 ```bash
+git clone https://github.com/soffrux/image-captioning.git
+cd image-captioning
 pip install -r requirements.txt
 python download_data.py
 ```
+In Google Colab, prefix each command with `!` (and use `%cd image-captioning` instead of `cd`).
 
 `download_data.py` downloads Flickr8k, extracts it into `data/` and resizes the images to 224x224 (`data/Images_224`). The standard splits (6000 / 1000 / 1000) are in the `Flickr_8k.*Images.txt` files.
 
