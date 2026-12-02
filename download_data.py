@@ -15,4 +15,6 @@ for name in ["Flickr8k_Dataset.zip", "Flickr8k_text.zip"]:
 files = [p for p in (OUT / "raw").rglob("*.jpg") if "__MACOSX" not in p.parts and not p.name.startswith("._")]
 dst = OUT / "Images_224"; dst.mkdir(exist_ok=True)
 for p in tqdm(files):
-    Image.open(p).convert("RGB").resize((224, 224), Image.BICUBIC).save(dst / p.name, quality=95)
+    out = dst / p.name
+    if not out.exists():
+        Image.open(p).convert("RGB").resize((224, 224), Image.BICUBIC).save(out, quality=95)
