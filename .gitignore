@@ -217,6 +217,14 @@ tempCodeRunnerFile.py
 # Marimo
 marimo/_static/
 marimo/_lsp/
+
+# Project
+data/
+checkpoints/
+__pycache__/
+.ipynb_checkpoints/
+*.pt
+*.pth
 __marimo__/
 
 # Streamlit
