@@ -31,5 +31,4 @@ TODO: table with metrics for the main model and the four baselines.
 
 ## Authors
 
-TODO# image-captioning
-Deep learning project 
+TODO
