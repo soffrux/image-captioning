@@ -1,8 +1,13 @@
-
 import re
+from collections import defaultdict, Counter
 from pathlib import Path
-from collections import defaultdict
-from collections import Counter
+
+import torch
+from PIL import Image
+from torch.utils.data import Dataset
+from torch.nn.utils.rnn import pad_sequence
+from torchvision import transforms
+
 
 def cleaning(text):
     # Lowercase a caption, remove punctuation and split it into tokens
@@ -45,6 +50,7 @@ def get_split(raw_dir="data/raw"):
         out[name] = {fn: caps[fn] for fn in load_split(raw / f)}
     return out
 
+
 def count_words(train_data):
     # Count word frequencies over the training captions
     counts = Counter()
@@ -52,6 +58,7 @@ def count_words(train_data):
         for tokens in caps:
             counts.update(tokens)
     return counts
+
 
 def build_vocab(counts, min_count=5):
     # Build the vocabulary from word counts, keeping words with count >= min_count
@@ -70,3 +77,63 @@ def build_vocab(counts, min_count=5):
         index_to_word[index] = word
 
     return vocabulary, word_to_index, index_to_word
+
+
+def encode(tokens, word_to_index, max_len=25):
+    # Convert a list of tokens into a list of indices with <sos> and <eos>
+    unk = word_to_index["<unk>"]
+    indices = [word_to_index["<sos>"]]
+    for w in tokens[:max_len]:
+        indices.append(word_to_index.get(w, unk))
+    indices.append(word_to_index["<eos>"])
+    return indices
+
+
+class CaptionDataset(Dataset):
+    # One sample = one (image, caption) pair
+
+    def __init__(self, split_data, word_to_index, image_dir="data/Images_224",
+                 transform=None, n_caps=5, max_len=25):
+        self.image_dir = Path(image_dir)
+        self.transform = transform
+        self.samples = []
+
+        for f_name, caps in split_data.items():
+            for tokens in caps[:n_caps]:
+                indices = encode(tokens, word_to_index, max_len)
+                self.samples.append((f_name, indices))
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, i):
+        f_name, indices = self.samples[i]
+        image = Image.open(self.image_dir / f_name).convert("RGB")
+        if self.transform is not None:
+            image = self.transform(image)
+        return image, torch.tensor(indices)
+
+
+def collate_fn(batch):
+    # Stack images and pad captions to the longest one in the batch
+    images, captions = zip(*batch)
+    images = torch.stack(images)
+    lengths = torch.tensor([len(c) for c in captions])
+    captions = pad_sequence(captions, batch_first=True, padding_value=0)  # 0 = <pad>
+    return images, captions, lengths
+
+
+def get_transforms():
+    # Return the train transform (with augmentation) and the eval transform
+    norm = transforms.Normalize((0.5,)*3, (0.5,)*3)
+
+    train_tf = transforms.Compose([
+        transforms.RandomResizedCrop(224, scale=(0.8, 1.0)),
+        transforms.RandomHorizontalFlip(),
+        transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
+        transforms.ToTensor(),
+        norm,
+    ])
+    eval_tf = transforms.Compose([transforms.ToTensor(), norm])
+
+    return train_tf, eval_tf
