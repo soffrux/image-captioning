@@ -123,17 +123,27 @@ def collate_fn(batch):
     return images, captions, lengths
 
 
-def get_transforms():
-    # Return the train transform (with augmentation) and the eval transform
-    norm = transforms.Normalize((0.5,)*3, (0.5,)*3)
+# Normalization statistics: they must match what each encoder was trained with.
+IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)  # EfficientNetV2-S
+CLIP_MEAN, CLIP_STD = (0.48145466, 0.4578275, 0.40821073), (0.26862954, 0.26130258, 0.27577711)  # CLIP
+
+
+def get_transforms(mean=(0.5,)*3, std=(0.5,)*3, size=224):
+    # Return the train transform (with augmentation) and the eval transform.
+    # Default mean/std (0.5) is for the ViT trained from scratch.
+    norm = transforms.Normalize(mean, std)
 
     train_tf = transforms.Compose([
-        transforms.RandomResizedCrop(224, scale=(0.8, 1.0)),
+        transforms.RandomResizedCrop(size, scale=(0.8, 1.0)),
         transforms.RandomHorizontalFlip(),
         transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
         transforms.ToTensor(),
         norm,
     ])
-    eval_tf = transforms.Compose([transforms.ToTensor(), norm])
+    eval_tf = transforms.Compose([
+        transforms.Resize((size, size)),  # no-op when the stored image is already size x size
+        transforms.ToTensor(),
+        norm,
+    ])
 
     return train_tf, eval_tf
