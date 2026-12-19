@@ -147,3 +147,43 @@ def get_transforms(mean=(0.5,)*3, std=(0.5,)*3, size=224):
     ])
 
     return train_tf, eval_tf
+
+
+def get_encoder_transforms(encoder_name):
+    # Return (train transform, eval transform) for the given encoder.
+    # The frozen encoders need the exact preprocessing they were trained with: resize the
+    # shorter side, crop the centre, normalize. Use them on the original images, not on the
+    # 224x224 ones, which are already squashed. No augmentation, so train = eval.
+    if encoder_name == "vit":
+        return get_transforms()
+    if encoder_name == "efficientnet":
+        size, mode, mean, std = 384, transforms.InterpolationMode.BILINEAR, IMAGENET_MEAN, IMAGENET_STD
+    elif encoder_name == "clip":
+        size, mode, mean, std = 224, transforms.InterpolationMode.BICUBIC, CLIP_MEAN, CLIP_STD
+    else:
+        raise ValueError(f"unknown encoder: {encoder_name}")
+
+    tf = transforms.Compose([
+        transforms.Resize(size, interpolation=mode),
+        transforms.CenterCrop(size),
+        transforms.ToTensor(),
+        transforms.Normalize(mean, std),
+    ])
+    return tf, tf
+
+
+class ImageDataset(Dataset):
+    # One sample = one image and its filename. Used to generate captions: each test image
+    # must be captioned once, while CaptionDataset repeats it for each of its captions.
+
+    def __init__(self, names, image_dir, transform):
+        self.names = list(names)
+        self.image_dir = Path(image_dir)
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.names)
+
+    def __getitem__(self, i):
+        image = Image.open(self.image_dir / self.names[i]).convert("RGB")
+        return self.transform(image), self.names[i]

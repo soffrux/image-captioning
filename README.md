@@ -23,10 +23,32 @@ In Google Colab, prefix each command with `!` (and use `%cd image-captioning` in
 - `src/train.py`: training loop
 - `src/evaluate.py`: BLEU-1..4, CIDEr, BERT-Score
 - `notebook.ipynb`: experiments and baselines
+- `tests/`: automated tests
 
 ## Usage
 
-TODO: training and evaluation commands.
+Run every command from the repository folder. A GPU is recommended.
+
+```bash
+# Main model: ViT from scratch, 16x16 patches, 5 captions per image
+python -m src.train --run_name vit16
+
+# Baselines
+python -m src.train --run_name vit16_1cap   --n_caps 1
+python -m src.train --run_name vit32        --patch_size 32
+python -m src.train --run_name efficientnet --encoder efficientnet
+python -m src.train --run_name clip         --encoder clip
+
+# Metrics on the test split (BLEU-1..4, CIDEr, BERT-Score)
+python -m src.evaluate --checkpoint checkpoints/vit16/best.pt
+
+# Tests
+python -m pytest tests
+```
+
+Each run saves in `checkpoints/<run_name>/`: `best.pt` (lowest validation loss), `last.pt`, `history.json` (losses per epoch) and, after the evaluation, `test_results.json` (metrics and all generated captions). All the options are in `Config` in `src/train.py`.
+
+If training is interrupted, run the same command again and it continues from the last finished epoch. In Colab, `notebook.ipynb` saves the checkpoints on Google Drive, so another group member can continue a run from a copy of its folder.
 
 ## Results
 
