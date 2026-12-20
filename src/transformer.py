@@ -30,7 +30,10 @@ class MultiHeadAttention(nn.Module):
 
     def split_heads(self,x):
         B, L, D = x.shape   # batch size, sequence length, vectors dimension
-        x = x.view(B, L, self.n_heads, self.d_head)  # [B, L, D] -> [B, L, H, d_head]
+        # Split the embedding into multiple heads.
+        x = x.view(B, L, self.n_heads, self.d_head)  # [B=Batch, L=Sequence length, D=Embedding dimension] -> [B, L, H, d_head]
+        #H is the number of attention heads,
+        # d_head is the dimension of each head (d_model / n_heads).
         return x.transpose(1,2) # -> [B, H, L, d_head]
 
     def forward(self, q, kv, mask = None):
@@ -54,7 +57,7 @@ class MultiHeadAttention(nn.Module):
         # Compute the weighted sum of values using the attention weights.
         z = attn_w @ V
 
-        # Rearrange the output back to [B, Lq, D] shape by concatenating the heads.
+        # Rearrange the output back to [Batch, Lq=sequence length, D = embedding dimension] shape by concatenating the heads.
         z = z.transpose(1,2).contiguous().view(B, Lq, D)
 
         return self.W_o(z)
@@ -68,6 +71,9 @@ class FeedForward(nn.Module):
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(d_model, d_ff),
+            #GELU is a smooth, non-linear activation function that helps the model learn complex patterns in the data. 
+            #It allows for both positive and negative outputs, which can improve the model's expressiveness and convergence during training.
+            # We use GELU instead of ReLU because it has been shown to perform better in transformer architectures, providing smoother gradients and better convergence properties.
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(d_ff, d_model))
@@ -82,25 +88,32 @@ def causal_mask(L, device):
         
 
 
-
+# THE ENCODER: takes an image and produces a sequence of vectors, one per patch.
 class EncoderBlock(nn.Module):
-    # LayerNorm is applied before each sub-layer, then the result is added to the input (residual)
     def __init__(self,d_model, n_heads, d_ff, dropout=0.1):
         super().__init__()
+        #Normalization layers are used to stabilize and accelerate the training of deep neural networks.
         self.norm1 = nn.LayerNorm(d_model)
+        #Multi-head attention
         self.attn_w = MultiHeadAttention(d_model, n_heads, dropout)
         self.norm2 = nn.LayerNorm(d_model)
+        # Feed-forward network that processes each position independently
         self.ff = FeedForward(d_model, d_ff, dropout)
         self.dropout = nn.Dropout(dropout)
 
     def forward (self,x):
-        # sub layer 1 --> self-attention
+        # Self-attention sub-layer
+        # each patch looks at all other patches to gather information.
         h = self.norm1(x)
-        attn_out = self.attn_w(h,h) # self-attention (q = kv = h)
+        attn_out = self.attn_w(h,h)
         attn_out = self.dropout(attn_out)
+
+        # Add & Norm: residual connection followed by layer normalization. 
+        # This helps with gradient flow and stabilizes training.
         x = x + attn_out
 
-        # sub layer 2 --> feed-forward
+        # Feed-forward sub-layer
+        # each patch is processed independently through a small neural network.
         h = self.norm2(x)
         ff_out = self.ff(h)
         ff_out = self.dropout(ff_out)
@@ -109,25 +122,36 @@ class EncoderBlock(nn.Module):
 
 
 
-# Three sub-layers: masked self-attention (words look at previous words),
-# cross-attention (words look at the image patches), feed-forward.
+# DECODER
+# takes the previous words and the image features, and produces the next word.
 class DecoderBlock(nn.Module):
     def __init__(self, d_model, n_heads, d_ff, dropout=0.1):
         super().__init__()
+        #Normalization layers are used to stabilize and accelerate the training of deep neural networks.
         self.norm1 = nn.LayerNorm(d_model)
+        #Multi-head attention: each position (query) reads from the positions (keys/values)
         self.self_attn_w = MultiHeadAttention(d_model, n_heads, dropout)
         self.norm2 = nn.LayerNorm(d_model)
+        # Cross-attention: each position (query) reads from the encoder output (keys/values)
         self.cross_attn = MultiHeadAttention(d_model, n_heads, dropout)
         self.norm3 = nn.LayerNorm(d_model)
+        # Feed-forward network that processes each position independently
         self.ff = FeedForward(d_model, d_ff, dropout)
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x, enc_out, self_mask=None):
         h = self.norm1(x)
-        x = x + self.dropout(self.self_attn_w(h, h, self_mask))          # words -> previous words
+
+        # Self-attention sub-layer
+        # each word looks at all previous words to gather information.
+        # The self_mask ensures that each position can only attend to previous positions (causal attention
+        x = x + self.dropout(self.self_attn_w(h, h, self_mask))
 
         h = self.norm2(x)
-        x = x + self.dropout(self.cross_attn(h, enc_out))              # words -> image patches
+
+        #Cross-attention sub-layer
+        # each word looks at the encoder output (image features) to gather information.
+        x = x + self.dropout(self.cross_attn(h, enc_out))           
 
         h = self.norm3(x)
         x = x + self.dropout(self.ff(h))
