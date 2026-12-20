@@ -1,1 +1,117 @@
+import json
+import math
+from pathlib import Path
 
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader
+
+from dataset import (get_split, count_words, build_vocab, CaptionDataset,
+                     collate_fn, get_transforms)
+from models import build_model, NORM_STATS
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def run_epoch(model, loader, criterion, optimizer=None):
+    # One pass over the data. With an optimizer we train, without it we only evaluate.
+    # Returns the average loss per (non-pad) token.
+    training = optimizer is not None
+    model.train(training)
+    total_loss, total_tokens = 0.0, 0
+
+    for images, captions, _ in loader:
+        images, captions = images.to(device), captions.to(device)
+
+        # teacher forcing: the model sees the caption up to word t and must predict word t+1
+        inp, tgt = captions[:, :-1], captions[:, 1:]
+
+        with torch.set_grad_enabled(training):
+            logits = model(images, inp)                                    # [B, L, vocab]
+            loss = criterion(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1))
+
+        if training:
+            optimizer.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # avoids exploding gradients
+            optimizer.step()
+
+        n = (tgt != 0).sum().item()          # number of real (non-pad) target tokens
+        total_loss += loss.item() * n
+        total_tokens += n
+
+    return total_loss / total_tokens
+
+
+def train(encoder, n_caps=5, epochs=30, batch_size=64, lr=3e-4,
+          d_model=256, n_heads=4, d_ff=1024, enc_layers=4, dec_layers=4, dropout=0.1,
+          max_words=25, min_count=5, img_size=224,
+          raw_dir="data/raw", image_dir="data/Images_224", out_root="runs",
+          resume=None, pretrained=True, num_workers=2):
+    # encoder: "vit16" | "vit32" | "effnet" | "clip"
+    torch.manual_seed(0)    # same initialization and shuffling every time -> comparable runs
+
+    out_dir = Path(out_root) / f"{encoder}_caps{n_caps}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # ---- data ----
+    data = get_split(raw_dir)
+    ckpt = torch.load(resume, map_location="cpu") if resume else None
+    if ckpt:
+        word_to_index = ckpt["word_to_index"]               # keep the vocabulary of the first run
+    else:
+        _, word_to_index, _ = build_vocab(count_words(data["train"]), min_count)
+
+    family = "vit" if encoder.startswith("vit") else encoder
+    train_tf, eval_tf = get_transforms(*NORM_STATS[family], img_size)
+
+    # train: n_caps captions per image. val: always all 5, so the val loss is
+    # comparable between runs that use a different n_caps
+    train_ds = CaptionDataset(data["train"], word_to_index, image_dir, train_tf, n_caps, max_words)
+    val_ds = CaptionDataset(data["val"], word_to_index, image_dir, eval_tf, 5, max_words)
+    train_loader = DataLoader(train_ds, batch_size, shuffle=True, drop_last=True,
+                              collate_fn=collate_fn, num_workers=num_workers)
+    val_loader = DataLoader(val_ds, batch_size, shuffle=False,
+                            collate_fn=collate_fn, num_workers=num_workers)
+
+    # ---- model ----
+    # config is saved in the checkpoint: evaluate.py rebuilds the same model with it
+    config = dict(encoder=encoder, d_model=d_model, n_heads=n_heads, d_ff=d_ff,
+                  enc_layers=enc_layers, dec_layers=dec_layers, dropout=dropout,
+                  max_len=max_words + 2,             # <sos> + words + <eos>
+                  img_size=img_size)
+    model = build_model(vocab_size=len(word_to_index), pretrained=pretrained, **config).to(device)
+
+    criterion = nn.CrossEntropyLoss(ignore_index=0)     # pad tokens do not count
+    trainable = [p for p in model.parameters() if p.requires_grad]   # frozen encoders are skipped
+    optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=0.01)
+
+    start_epoch, best_val, history = 0, float("inf"), []
+    if ckpt:
+        model.load_state_dict(ckpt["model"])
+        optimizer.load_state_dict(ckpt["optimizer"])
+        start_epoch, best_val, history = ckpt["epoch"], ckpt["best_val"], ckpt["history"]
+        print(f"resumed from epoch {start_epoch}")
+
+    # ---- training loop ----
+    for epoch in range(start_epoch, epochs):
+        train_loss = run_epoch(model, train_loader, criterion, optimizer)
+        val_loss = run_epoch(model, val_loader, criterion)
+        history.append(dict(epoch=epoch + 1, train_loss=train_loss, val_loss=val_loss))
+        print(f"epoch {epoch+1}/{epochs} | train {train_loss:.4f} | "
+              f"val {val_loss:.4f} (ppl {math.exp(val_loss):.2f})")
+
+        if val_loss < best_val:     # best model according to the val loss -> used by evaluate.py
+            best_val = val_loss
+            torch.save(dict(model=model.state_dict(), config=config,
+                            word_to_index=word_to_index), out_dir / "best.pt")
+
+        # everything needed to continue later (e.g. after Colab stops, or on a teammate's account)
+        torch.save(dict(model=model.state_dict(), optimizer=optimizer.state_dict(),
+                        epoch=epoch + 1, best_val=best_val, history=history,
+                        word_to_index=word_to_index), out_dir / "last.pt")
+        (out_dir / "history.json").write_text(json.dumps(history, indent=2))
+
+
+if __name__ == "__main__":
+    train("vit16")
