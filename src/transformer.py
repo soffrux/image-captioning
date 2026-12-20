@@ -2,22 +2,31 @@ import math
 import torch
 import torch.nn as nn
 
-class MultiHeadAttention(nn.Module):
-    # Multi-head attention: each position (query) reads from the positions (keys/values)
-    # as a weighted average. Self-attention: kv = q. Cross-attention: kv = encoder output.
 
+# Multi-head attention: each position (query) reads from the positions (keys/values)
+# # as a weighted average. Self-attention: kv = q. Cross-attention: kv = encoder output.
+class MultiHeadAttention(nn.Module):
     def __init__(self,d_model,n_heads, dropout=0.1):  
         super().__init__()
+        # d_model = embedding dimension, n_heads = number of attention heads, so 256 would be split evenly into 8 of 32, or 4 of 64, etc.
         assert d_model % n_heads == 0
         self.n_heads = n_heads
         self.d_head = d_model // n_heads 
 
+        # query, key, value projections for all heads. 
+        # Learned linear transformations that project the input embeddings into query, key, and value spaces.
         self.W_q = nn.Linear(d_model, d_model)
         self.W_k = nn.Linear(d_model, d_model)
         self.W_v = nn.Linear(d_model, d_model)
+
+        # Output projection, which mixes the heads back together.
         self.W_o = nn.Linear(d_model, d_model)
         self.dropout = nn.Dropout(dropout)
 
+
+    # Why several heads?
+    # Each head can learn to focus on different parts of the input sequence, capturing different types of relationships and dependencies. 
+    # This allows the model to capture richer information from the input data.
 
     def split_heads(self,x):
         B, L, D = x.shape   # batch size, sequence length, vectors dimension
@@ -31,25 +40,30 @@ class MultiHeadAttention(nn.Module):
         K = self.split_heads(self.W_k(kv))
         V = self.split_heads(self.W_v(kv))
 
+        # Compute attention scores and apply softmax to get attention weights. 
+        # Then compute the weighted sum of values.
         scores = Q @ K.transpose(-2,-1) / math.sqrt(self.d_head)  # [B, H, Lq, Lk]
+
         if mask is not None:
             scores = scores.masked_fill(mask == 0, float("-inf")) 
 
+        #soft max over the last dimension (Lk) to get attention weights
         attn_w= torch.softmax(scores, dim = -1)
         attn_w = self.dropout(attn_w)
+
+        # Compute the weighted sum of values using the attention weights.
         z = attn_w @ V
+
+        # Rearrange the output back to [B, Lq, D] shape by concatenating the heads.
         z = z.transpose(1,2).contiguous().view(B, Lq, D)
 
         return self.W_o(z)
 
 
 
-
-
+# processes each position on its own (no mixing between positions).
+# Expands d_model -> d_ff, applies a non-linearity, projects back to d_model.
 class FeedForward(nn.Module):
-    # processes each position on its own (no mixing between positions).
-    # Expands d_model -> d_ff, applies a non-linearity, projects back to d_model.
-
     def __init__(self, d_model, d_ff, dropout=0.1):
         super().__init__()
         self.net = nn.Sequential(
