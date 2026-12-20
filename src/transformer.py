@@ -85,6 +85,16 @@ class FeedForward(nn.Module):
 # causal_mask: lower triangular matrix, position i can look only at positions <= i.      
 def causal_mask(L, device):
     return torch.tril(torch.ones(L, L, device = device)).unsqueeze(0).unsqueeze(0) # [1, 1, L, L]
+    #example of what this can look like:
+    # [       | <sos> | The | cat | sat | on | the | mat | </s> ]
+    # [ <sos> |  1    |  0   |  0  |  0  | 0  | 0   | 0   | 0   ]
+    # [ The   |  1    |  1   |  0  |  0  | 0  | 0   | 0   | 0   ]
+    # [ cat   |  1    |  1   |  1  |  0  | 0  | 0   | 0   | 0   ]
+    # [ sat   |  1    |  1   |  1  |  1  | 0  | 0   | 0   | 0   ]
+    # [ on    |  1    |  1   |  1  |  1  | 1  | 0   | 0   | 0   ]
+    # [ the   |  1    |  1   |  1  |  1  | 1  | 1   | 0   | 0   ]
+    # [ mat   |  1    |  1   |  1  |  1  | 1  | 1   | 1   | 0   ]
+    # [ </s>  |  1    |  1   |  1  |  1  | 1  | 1   | 1   | 1   ]
         
 
 
