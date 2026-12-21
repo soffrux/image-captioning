@@ -8,7 +8,7 @@ from src import evaluate, train
 
 COLORS = {"red.jpg": (255, 0, 0), "blue.jpg": (0, 0, 255)}
 CAPTIONS = {"red.jpg": "a dog runs on grass", "blue.jpg": "two men play football outside"}
-TINY = dict(encoder="vit32", d_model=32, n_heads=4, d_ff=64, enc_layers=1, dec_layers=1, dropout=0.0,
+TINY = dict(encoder="vit32", d_model=32, n_heads=4, d_ff=64, n_layers=1, dropout=0.0,
             batch_size=5, lr=3e-3, min_count=1, num_workers=0)
 
 

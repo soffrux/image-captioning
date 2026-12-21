@@ -10,9 +10,23 @@ from torch.utils.data import DataLoader
 
 from src.dataset import (get_split, count_words, build_vocab, CaptionDataset,
                          collate_fn, get_encoder_transforms, image_dir)
-from src.models import build_model, count_params
+from src.models import build_captioner
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def model_from_config(config, vocab_size):
+    # "vit16" / "vit32": our ViT with 16x16 / 32x32 patches. "effnet" / "clip": frozen pretrained encoders.
+    name = {"vit16": "vit", "vit32": "vit", "effnet": "efficientnet", "clip": "clip"}[config["encoder"]]
+    patch_size = 32 if config["encoder"] == "vit32" else 16
+    return build_captioner(name, vocab_size, patch_size, config["d_model"], config["n_heads"],
+                           config["n_layers"], config["d_ff"], config["dropout"], config["max_len"])
+
+
+def count_params(model):
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    return total, trainable
 
 
 def run_epoch(model, loader, criterion, optimizer=None):
@@ -46,10 +60,9 @@ def run_epoch(model, loader, criterion, optimizer=None):
 
 
 def train(encoder, n_caps=5, epochs=30, batch_size=64, lr=3e-4,
-          d_model=256, n_heads=4, d_ff=1024, enc_layers=4, dec_layers=4, dropout=0.1,
-          max_words=25, min_count=5, img_size=224,
-          data_dir="data", out_root="runs",
-          resume=None, pretrained=True, num_workers=2):
+          d_model=256, n_heads=4, d_ff=1024, n_layers=4, dropout=0.1,
+          max_words=25, min_count=5, data_dir="data", out_root="runs",
+          resume=None, num_workers=2):
     # encoder: "vit16" | "vit32" | "effnet" | "clip"
     torch.manual_seed(0)    # same initialization and shuffling every time -> comparable runs
 
@@ -80,10 +93,9 @@ def train(encoder, n_caps=5, epochs=30, batch_size=64, lr=3e-4,
     # ---- model ----
     # config is saved in the checkpoint: evaluate.py rebuilds the same model with it
     config = dict(encoder=encoder, d_model=d_model, n_heads=n_heads, d_ff=d_ff,
-                  enc_layers=enc_layers, dec_layers=dec_layers, dropout=dropout,
-                  max_len=max_words + 2,             # <sos> + words + <eos>
-                  img_size=img_size)
-    model = build_model(vocab_size=len(word_to_index), pretrained=pretrained, **config).to(device)
+                  n_layers=n_layers, dropout=dropout,
+                  max_len=max_words + 2)             # <sos> + words + <eos>
+    model = model_from_config(config, len(word_to_index)).to(device)
     total, n_trainable = count_params(model)
     print(f"{encoder}: {total / 1e6:.1f}M parameters, {n_trainable / 1e6:.1f}M trainable, device {device}")
 

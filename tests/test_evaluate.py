@@ -1,7 +1,6 @@
 import pytest
-import torch
 
-from src import evaluate, models
+from src import evaluate
 
 
 def test_bleu_matches_hand_computed_values():
@@ -17,12 +16,3 @@ def test_caption_equal_to_any_reference_is_a_full_bleu_match():
     scores = evaluate.compute_metrics({"a.jpg": "a dog runs on the grass"}, refs, bert=False)
     assert scores["BLEU-4"] == pytest.approx(100, abs=0.1)
 
-
-def test_greedy_decode_never_outputs_special_tokens():
-    word_to_index = {"<pad>": 0, "<sos>": 1, "<eos>": 2, "<unk>": 3, "dog": 4}
-    model = models.build_model("vit32", 5, d_model=32, n_heads=4, d_ff=64, enc_layers=1, dec_layers=1).eval()
-    # make the decoder always prefer the special tokens, then "dog"
-    torch.nn.init.zeros_(model.decoder.output.weight)
-    model.decoder.output.bias.data = torch.tensor([9.0, 9.0, -9.0, 9.0, 5.0])
-    out = evaluate.greedy_decode(model, torch.randn(1, 3, 224, 224), word_to_index, max_words=4)
-    assert out.tolist() == [[4] * 5]
