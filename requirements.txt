@@ -3,3 +3,7 @@ torchvision
 pillow
 tqdm
 numpy
+matplotlib
+pycocoevalcap
+bert-score
+transformers

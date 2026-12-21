@@ -229,3 +229,7 @@ __pycache__/
 .ipynb_checkpoints/
 *.pt
 *.pth
+docs/
+
+# Local tests, kept out of the repository
+tests/
