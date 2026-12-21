@@ -1,222 +1,135 @@
-# Train one captioning model. Example: python -m src.train --run_name vit16
+# Train one captioning model. Example: python -m src.train --encoder vit16
 import argparse
 import json
 import math
-from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
+import torch.nn as nn
 from torch.utils.data import DataLoader
-from tqdm import tqdm
 
-from src.dataset import (CaptionDataset, build_vocab, collate_fn, count_words,
-                         get_encoder_transforms, get_split)
-from src.models import PAD, build_captioner
+from src.dataset import (get_split, count_words, build_vocab, CaptionDataset,
+                         collate_fn, get_encoder_transforms, image_dir)
+from src.models import build_model, count_params
 
-
-@dataclass
-class Config:
-    run_name: str = "vit16"
-    data_dir: str = "data"
-    out_dir: str = "checkpoints"
-    # what changes between the main model and the baselines
-    encoder: str = "vit"        # "vit", "efficientnet" or "clip"
-    patch_size: int = 16        # only used by "vit"
-    n_caps: int = 5             # training captions per image
-    # model
-    d_model: int = 256
-    n_heads: int = 4
-    n_layers: int = 4
-    d_ff: int = 1024
-    dropout: float = 0.1
-    max_len: int = 25           # words per caption, without <sos> and <eos>
-    min_count: int = 5          # rarer words become <unk>
-    # optimization
-    batch_size: int = 64
-    lr: float = 3e-4
-    weight_decay: float = 0.05
-    epochs: int = 30
-    patience: int = 5           # stop after this many epochs without a better validation loss
-    seed: int = 0
-    num_workers: int = 2
-    device: str = "auto"
+device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
-# Settings that may change when a run is resumed. Changing any other one is an error.
-CAN_CHANGE_ON_RESUME = {"data_dir", "out_dir", "epochs", "patience", "num_workers", "device"}
+def run_epoch(model, loader, criterion, optimizer=None):
+    # One pass over the data. With an optimizer we train, without it we only evaluate.
+    # Returns the average loss per (non-pad) token.
+    training = optimizer is not None
+    model.train(training)
+    total_loss, total_tokens = 0.0, 0
 
-
-def run_dir(config):
-    return Path(config.out_dir) / config.run_name
-
-
-def pick_device(name):
-    if name != "auto":
-        return name
-    if torch.cuda.is_available():
-        return "cuda"
-    return "mps" if torch.backends.mps.is_available() else "cpu"
-
-
-def image_dir(data_dir, encoder_name):
-    # The ViT uses the small 224x224 copies, the pretrained encoders need the original images
-    if encoder_name == "vit":
-        return Path(data_dir) / "Images_224"
-    return Path(data_dir) / "raw" / "Flicker8k_Dataset"  # the typo is in the official zip
-
-
-# ---------- loss and learning rate ----------
-
-def caption_loss(model, images, captions):
-    # Teacher forcing: from <sos> w1 w2 predict w1 w2 <eos>, i.e. the caption shifted by one
-    scores = model(images, captions[:, :-1])
-    targets = captions[:, 1:]
-    return F.cross_entropy(scores.flatten(0, 1), targets.flatten(), ignore_index=PAD)
-
-
-def lr_factor(step, warmup_steps, total_steps):
-    # Linear warmup (Transformers are unstable with a large lr at the start), then cosine decay
-    if step < warmup_steps:
-        return (step + 1) / warmup_steps
-    progress = min(1.0, (step - warmup_steps) / max(1, total_steps - warmup_steps))
-    return 0.5 * (1 + math.cos(math.pi * progress))
-
-
-# ---------- checkpoints ----------
-
-def trainable_state(model):
-    # The frozen backbone never changes and is downloaded again when needed, so don't save it
-    return {k: v for k, v in model.state_dict().items() if not k.startswith("encoder.backbone.")}
-
-
-def load_trainable_state(model, state):
-    result = model.load_state_dict(state, strict=False)
-    missing = [k for k in result.missing_keys if not k.startswith("encoder.backbone.")]
-    if missing or result.unexpected_keys:
-        raise RuntimeError(f"checkpoint mismatch, missing: {missing}, unexpected: {result.unexpected_keys}")
-
-
-def save_checkpoint(path, checkpoint):
-    # Write to a temporary file first: if Colab stops while saving, the old file is still intact
-    tmp = path.with_suffix(".tmp")
-    torch.save(checkpoint, tmp)
-    tmp.replace(path)
-
-
-def check_same_config(config, saved):
-    for key, value in asdict(config).items():
-        if key not in CAN_CHANGE_ON_RESUME and saved[key] != value:
-            raise ValueError(f"cannot resume '{config.run_name}': {key} was {saved[key]}, now {value}. "
-                             "Use another run_name.")
-
-
-def model_from_config(config, vocab_size):
-    return build_captioner(config["encoder"], vocab_size, config["patch_size"], config["d_model"],
-                           config["n_heads"], config["n_layers"], config["d_ff"], config["dropout"],
-                           max_len=config["max_len"] + 2)  # + <sos> and <eos>
-
-
-# ---------- training ----------
-
-def make_loaders(config, splits, word_to_index):
-    train_tf, eval_tf = get_encoder_transforms(config.encoder)
-    folder = image_dir(config.data_dir, config.encoder)
-    train_data = CaptionDataset(splits["train"], word_to_index, folder, train_tf, config.n_caps, config.max_len)
-    # Validation always uses all the captions, so the losses of different runs are comparable
-    val_data = CaptionDataset(splits["val"], word_to_index, folder, eval_tf, 5, config.max_len)
-    args = dict(batch_size=config.batch_size, collate_fn=collate_fn, num_workers=config.num_workers)
-    return DataLoader(train_data, shuffle=True, **args), DataLoader(val_data, **args)
-
-
-def train_one_epoch(model, loader, optimizer, scheduler, scaler, device):
-    model.train()
-    total = 0.0
-    for images, captions, _ in tqdm(loader, desc="train", leave=False):
+    for images, captions, _ in loader:
         images, captions = images.to(device), captions.to(device)
-        with torch.autocast("cuda", dtype=torch.float16, enabled=device == "cuda"):
-            loss = caption_loss(model, images, captions)
-        optimizer.zero_grad()
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        scaler.step(optimizer)
-        scaler.update()
-        scheduler.step()
-        total += loss.item()
-    return total / len(loader)
+
+        # teacher forcing: the model sees the caption up to word t and must predict word t+1
+        inp, tgt = captions[:, :-1], captions[:, 1:]
+
+        with torch.set_grad_enabled(training):
+            logits = model(images, inp)                                    # [B, L, vocab]
+            loss = criterion(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1))
+
+        if training:
+            optimizer.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # avoids exploding gradients
+            optimizer.step()
+
+        n = (tgt != 0).sum().item()          # number of real (non-pad) target tokens
+        total_loss += loss.item() * n
+        total_tokens += n
+
+    return total_loss / total_tokens
 
 
-@torch.no_grad()
-def validate(model, loader, device):
-    model.eval()
-    total = 0.0
-    for images, captions, _ in tqdm(loader, desc="val", leave=False):
-        with torch.autocast("cuda", dtype=torch.float16, enabled=device == "cuda"):
-            total += caption_loss(model, images.to(device), captions.to(device)).item()
-    return total / len(loader)
+def train(encoder, n_caps=5, epochs=30, batch_size=64, lr=3e-4,
+          d_model=256, n_heads=4, d_ff=1024, enc_layers=4, dec_layers=4, dropout=0.1,
+          max_words=25, min_count=5, img_size=224,
+          data_dir="data", out_root="runs",
+          resume=None, pretrained=True, num_workers=2):
+    # encoder: "vit16" | "vit32" | "effnet" | "clip"
+    torch.manual_seed(0)    # same initialization and shuffling every time -> comparable runs
 
+    out_dir = Path(out_root) / f"{encoder}_caps{n_caps}"
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-def train(config):
-    # Train (or resume) a run and return its history, one dictionary per epoch
-    device = pick_device(config.device)
-    folder = run_dir(config)
-    folder.mkdir(parents=True, exist_ok=True)
+    # ---- data ----
+    data = get_split(Path(data_dir) / "raw")
+    ckpt = torch.load(resume, map_location="cpu", weights_only=True) if resume else None
+    if ckpt:
+        word_to_index = ckpt["word_to_index"]               # keep the vocabulary of the first run
+    else:
+        _, word_to_index, _ = build_vocab(count_words(data["train"]), min_count)
 
-    splits = get_split(Path(config.data_dir) / "raw")
-    # The vocabulary uses all the training captions, also when n_caps = 1, so that
-    # every run predicts over the same words
-    vocabulary, word_to_index, _ = build_vocab(count_words(splits["train"]), config.min_count)
-    train_loader, val_loader = make_loaders(config, splits, word_to_index)
+    # each encoder gets the preprocessing it expects (the pretrained ones: original images, centre crop)
+    train_tf, eval_tf = get_encoder_transforms(encoder)
+    images = image_dir(data_dir, encoder)
 
-    torch.manual_seed(config.seed)
-    model = model_from_config(asdict(config), len(vocabulary)).to(device)
-    trainable = [p for p in model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(trainable, lr=config.lr, weight_decay=config.weight_decay)
-    total_steps = config.epochs * len(train_loader)
-    scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda step: lr_factor(step, max(1, total_steps // 20), total_steps))
-    scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda")
-    history = []
+    # train: n_caps captions per image. val: always all 5, so the val loss is
+    # comparable between runs that use a different n_caps
+    train_ds = CaptionDataset(data["train"], word_to_index, images, train_tf, n_caps, max_words)
+    val_ds = CaptionDataset(data["val"], word_to_index, images, eval_tf, 5, max_words)
+    train_loader = DataLoader(train_ds, batch_size, shuffle=True, drop_last=True,
+                              collate_fn=collate_fn, num_workers=num_workers)
+    val_loader = DataLoader(val_ds, batch_size, shuffle=False,
+                            collate_fn=collate_fn, num_workers=num_workers)
 
-    if (folder / "last.pt").exists():
-        saved = torch.load(folder / "last.pt", map_location=device, weights_only=True)
-        check_same_config(config, saved["config"])
-        load_trainable_state(model, saved["model"])
-        optimizer.load_state_dict(saved["optimizer"])
-        scheduler.load_state_dict(saved["scheduler"])
-        scaler.load_state_dict(saved["scaler"])
-        history = saved["history"]
-        torch.manual_seed(config.seed + len(history))  # do not repeat the same shuffling
-        print(f"resuming '{config.run_name}' after epoch {len(history)}")
+    # ---- model ----
+    # config is saved in the checkpoint: evaluate.py rebuilds the same model with it
+    config = dict(encoder=encoder, d_model=d_model, n_heads=n_heads, d_ff=d_ff,
+                  enc_layers=enc_layers, dec_layers=dec_layers, dropout=dropout,
+                  max_len=max_words + 2,             # <sos> + words + <eos>
+                  img_size=img_size)
+    model = build_model(vocab_size=len(word_to_index), pretrained=pretrained, **config).to(device)
+    total, n_trainable = count_params(model)
+    print(f"{encoder}: {total / 1e6:.1f}M parameters, {n_trainable / 1e6:.1f}M trainable, device {device}")
 
-    print(f"{config.run_name}: {sum(p.numel() for p in trainable) / 1e6:.1f}M trainable parameters, "
-          f"{len(train_loader.dataset)} training samples, device {device}")
+    criterion = nn.CrossEntropyLoss(ignore_index=0)     # pad tokens do not count
+    trainable = [p for p in model.parameters() if p.requires_grad]   # frozen encoders are skipped
+    optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=0.01)
 
-    while len(history) < config.epochs:
-        losses = [h["val_loss"] for h in history]
-        if losses and len(losses) - 1 - losses.index(min(losses)) >= config.patience:
-            print("early stopping")
-            break
+    start_epoch, best_val, history = 0, float("inf"), []
+    if ckpt:
+        model.load_state_dict(ckpt["model"])
+        optimizer.load_state_dict(ckpt["optimizer"])
+        start_epoch, best_val, history = ckpt["epoch"], ckpt["best_val"], ckpt["history"]
+        print(f"resumed from epoch {start_epoch}")
 
-        train_loss = train_one_epoch(model, train_loader, optimizer, scheduler, scaler, device)
-        val_loss = validate(model, val_loader, device)
-        history = history + [{"epoch": len(history) + 1, "train_loss": train_loss, "val_loss": val_loss}]
-        print(f"epoch {len(history)}: train loss {train_loss:.3f}, val loss {val_loss:.3f}")
+    # ---- training loop ----
+    for epoch in range(start_epoch, epochs):
+        train_loss = run_epoch(model, train_loader, criterion, optimizer)
+        val_loss = run_epoch(model, val_loader, criterion)
+        history.append(dict(epoch=epoch + 1, train_loss=train_loss, val_loss=val_loss))
+        print(f"epoch {epoch+1}/{epochs} | train {train_loss:.4f} | "
+              f"val {val_loss:.4f} (ppl {math.exp(val_loss):.2f})")
 
-        checkpoint = {"config": asdict(config), "vocabulary": vocabulary, "model": trainable_state(model),
-                      "history": history}
-        if val_loss < min(losses, default=float("inf")):
-            save_checkpoint(folder / "best.pt", checkpoint)
-        save_checkpoint(folder / "last.pt", {**checkpoint, "optimizer": optimizer.state_dict(),
-                                             "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict()})
-        (folder / "history.json").write_text(json.dumps(history, indent=2))
+        if val_loss < best_val:     # best model according to the val loss -> used by evaluate.py
+            best_val = val_loss
+            torch.save(dict(model=model.state_dict(), config=config,
+                            word_to_index=word_to_index), out_dir / "best.pt")
+
+        # everything needed to continue later (e.g. after Colab stops, or on a teammate's account)
+        torch.save(dict(model=model.state_dict(), optimizer=optimizer.state_dict(),
+                        epoch=epoch + 1, best_val=best_val, history=history,
+                        word_to_index=word_to_index), out_dir / "last.pt")
+        (out_dir / "history.json").write_text(json.dumps(history, indent=2))
+
 
     return history
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for field in fields(Config):
-        parser.add_argument(f"--{field.name}", type=type(field.default), default=field.default)
-    train(Config(**vars(parser.parse_args())))
+    parser.add_argument("--encoder", default="vit16", choices=["vit16", "vit32", "effnet", "clip"])
+    parser.add_argument("--n_caps", type=int, default=5)
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--batch_size", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--data_dir", default="data")
+    parser.add_argument("--out_root", default="runs")
+    parser.add_argument("--resume", default=None, help="path of a last.pt to continue from")
+    parser.add_argument("--num_workers", type=int, default=2)
+    train(**vars(parser.parse_args()))
