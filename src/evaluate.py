@@ -43,7 +43,7 @@ def compute_metrics(predictions, references, bert=True):
     if bert:
         from bert_score import score
         names = list(predictions)
-        _, _, f1 = score([predictions[k] for k in names], [references[k] for k in names], ang="en", device=device)   # with several references: best one is used
+        _, _, f1 = score([predictions[k] for k in names], [references[k] for k in names], lang="en", device=device)   # with several references: best one is used
         results["BERTScore"] = f1.mean().item()
 
     return {k: 100 * v for k, v in results.items()}  # reported as x100, as in the papers
