@@ -100,6 +100,8 @@ class CaptionDataset(Dataset):
         self.samples = []
 
         for f_name, caps in split_data.items():
+            # Here we encode each caption into indices and store them along with the corresponding image filename.
+            # For the 1 caption per image setting, we only use the first caption of each image.
             for tokens in caps[:n_caps]:
                 indices = encode(tokens, word_to_index, max_len)
                 self.samples.append((f_name, indices))

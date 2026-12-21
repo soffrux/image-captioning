@@ -50,7 +50,7 @@ def run_epoch(model, loader, criterion, optimizer=None):
         # compute the loss and update the model if training
         with torch.set_grad_enabled(training):
             logits = model(images, inp)    
-            # logits: (batch, seq_len, vocab_size)                             
+            # logits: (batch, seq_len, vocab_size) -> CrossEntropyLoss expects (batch * seq_len, vocab_size)                          
             loss = criterion(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1))
 
         # backpropagation and gradient clipping to avoid exploding gradients
@@ -169,8 +169,7 @@ def train(encoder, n_caps=5, epochs=30, batch_size=64, lr=3e-4,
         print(f"resumed from epoch {start_epoch}")
 
     #TRAINING LOOP!!!
-
-
+    # Here we train the model for the specified number of epochs.
     for epoch in range(start_epoch, epochs):
 
         #train the model for one epoch and evaluate it on the validation set.
@@ -189,9 +188,12 @@ def train(encoder, n_caps=5, epochs=30, batch_size=64, lr=3e-4,
         #Here we save the best model according to the validation loss.
         if val_loss < best_val:
             best_val = val_loss
+            # Here we save the model state, config, and vocabulary mapping to a file called best.pt in the output directory.
             torch.save(dict(model=model.state_dict(), config=config, word_to_index=word_to_index), out_dir / "best.pt")
 
         # everything needed to continue later
+        # here we save a file called last.pt that contains the model state, optimizer state, current epoch, best validation loss, training history, and vocabulary mapping.
+        # just in case we want to resume training later.
         torch.save(dict(model=model.state_dict(), optimizer=optimizer.state_dict(), 
             epoch=epoch + 1, best_val=best_val, history=history,
             word_to_index=word_to_index), out_dir / "last.pt")
