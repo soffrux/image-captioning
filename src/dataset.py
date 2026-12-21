@@ -139,7 +139,7 @@ def get_transforms(mean=(0.5,)*3, std=(0.5,)*3, size=224):
 
     train_tf = transforms.Compose([
         transforms.RandomResizedCrop(size, scale=(0.8, 1.0)),
-        transforms.RandomHorizontalFlip(),
+        # No horizontal flip: it mirrors the photo but not the caption, so "left" and "right" would become wrong.
         transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
         transforms.ToTensor(),
         norm,
