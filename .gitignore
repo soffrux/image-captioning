@@ -230,3 +230,6 @@ __pycache__/
 *.pt
 *.pth
 docs/
+
+# Local tests, kept out of the repository
+tests/

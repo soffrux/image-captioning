@@ -4,7 +4,6 @@ pillow
 tqdm
 numpy
 matplotlib
-pytest
 pycocoevalcap
 bert-score
 transformers

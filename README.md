@@ -1,3 +1,9 @@
+---
+noteId: "9ab90fe0fd7011f19eaddd14f5cb2481"
+tags: []
+
+---
+
 # Image Captioning (Flickr8k)
 
 Image captioning with a Vision Transformer encoder and an autoregressive Transformer decoder with cross-attention, both implemented from scratch in PyTorch. Deep Learning course project.
@@ -23,7 +29,6 @@ In Google Colab, prefix each command with `!` (and use `%cd image-captioning` in
 - `src/train.py`: training loop
 - `src/evaluate.py`: BLEU-1..4, CIDEr, BERT-Score
 - `notebook.ipynb`: experiments and baselines
-- `tests/`: automated tests
 
 ## Usage
 
@@ -41,9 +46,6 @@ python -m src.train --encoder clip
 
 # Metrics on the test split (BLEU-1..4, CIDEr, BERT-Score)
 python -m src.evaluate --checkpoint runs/vit16_caps5/best.pt
-
-# Tests
-python -m pytest tests
 ```
 
 Each run saves in `runs/<encoder>_caps<n_caps>/`: `best.pt` (lowest validation loss), `last.pt` (model, optimizer and epoch, to continue training), `history.json` (losses per epoch) and, after the evaluation, `results_test.json` (metrics) and `predictions_test.json` (each generated caption next to its reference captions).
