@@ -8,45 +8,9 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.dataset import ImageDataset, get_encoder_transforms, get_split, image_dir
-from src.models import build_model
+from src.train import model_from_config
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-
-
-@torch.no_grad()
-def greedy_decode(model, images, word_to_index, max_words):
-    # Generates captions word by word: at each step the most probable next word is
-    # appended to the sequence and the decoder is run again on the longer sequence.
-    sos, eos = word_to_index["<sos>"], word_to_index["<eos>"]
-    never = [word_to_index[w] for w in ("<pad>", "<sos>", "<unk>")]   # never useful in a caption
-    enc_out = model.encode(images)                       # the image is encoded only once
-
-    seq = torch.full((images.size(0), 1), sos, device=images.device)
-    finished = torch.zeros(images.size(0), dtype=torch.bool, device=images.device)
-
-    for _ in range(max_words + 1):                       # up to max_words words + <eos>
-        logits = model.decoder(seq, enc_out)[:, -1]      # scores for the next word only
-        logits[:, never] = float("-inf")
-        next_word = logits.argmax(dim=-1)
-        next_word[finished] = 0                          # captions already ended get <pad>
-        seq = torch.cat([seq, next_word.unsqueeze(1)], dim=1)
-        finished |= next_word == eos
-        if finished.all():
-            break
-
-    return seq[:, 1:]                                    # drop <sos>
-
-
-def to_text(indices, index_to_word):
-    # token ids -> string, stopping at <eos>
-    words = []
-    for i in indices.tolist():
-        w = index_to_word[i]
-        if w == "<eos>":
-            break
-        if w not in ("<pad>", "<sos>"):
-            words.append(w)
-    return " ".join(words)
 
 
 def compute_metrics(predictions, references, bert=True):
@@ -79,7 +43,7 @@ def evaluate(checkpoint, split="test", batch_size=64, bert=True, data_dir="data"
     config, word_to_index = ckpt["config"], ckpt["word_to_index"]
     index_to_word = {i: w for w, i in word_to_index.items()}
 
-    model = build_model(vocab_size=len(word_to_index), pretrained=False, **config)
+    model = model_from_config(config, len(word_to_index))
     model.load_state_dict(ckpt["model"])
     model = model.to(device).eval()                  # eval(): dropout off
 
@@ -95,9 +59,9 @@ def evaluate(checkpoint, split="test", batch_size=64, bert=True, data_dir="data"
     max_words = config["max_len"] - 2
     predictions = {}
     for images, names in loader:
-        out = greedy_decode(model, images.to(device), word_to_index, max_words)
-        for name, ids in zip(names, out):
-            predictions[name] = to_text(ids, index_to_word)
+        # greedy decoding, see Captioner.generate in models.py (returns the words without special tokens)
+        for name, ids in zip(names, model.generate(images.to(device), max_words)):
+            predictions[name] = " ".join(index_to_word[i] for i in ids)
 
     # references: all the captions of each image, as strings
     references = {name: [" ".join(c) for c in caps] for name, caps in split_data.items()}
