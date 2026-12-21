@@ -142,28 +142,24 @@ class EfficientNetBackbone(nn.Module):
 
 #CLIP is a model that has been trained on a large dataset of images and text, and can be used for image captioning.
 # [B, 3, 224, 224] -> [B, 49, 768] for ViT-B/32.
-# CLIP's own forward returns only the [CLS] token. 
-# Cross-attention needs one vector per patch, so we repeat its steps here and keep the patch tokens instead.
+# We load only CLIP's vision tower from Hugging Face (CLIPVisionModel), so the text encoder is never kept.
+# Cross-attention needs one vector per patch, so we keep the patch tokens instead of the [CLS] token.
 class CLIPBackbone(nn.Module):
 
-    def __init__(self, visual):
+    def __init__(self, clip_vision):
         super().__init__()
-        self.visual = visual
-        # The feature dimension is the size of the vectors produced by the visual encoder.
-        self.feature_dim = visual.class_embedding.shape[0]
+        self.clip_vision = clip_vision
+        # The feature dimension is the size of the vectors produced by the visual encoder (768 for ViT-B/32).
+        self.feature_dim = clip_vision.config.hidden_size
 
     def forward(self, images):
-        v = self.visual
-        # Here we follow the CLIP implementation to get the patch tokens, but we ignore the [CLS] token and the final projection.
-        x = v.conv1(images).flatten(2).transpose(1, 2)  
+        # [B, 50, 768]: the [CLS] token + 49 patch tokens. CLIP adds its own positional embeddings inside.
+        x = self.clip_vision(pixel_values=images).last_hidden_state
 
-        # Add the class token and positional embeddings, then apply the transformer blocks and layer norm.    
-        cls = v.class_embedding.expand(x.shape[0], 1, -1)
-
-        x = torch.cat([cls, x], dim=1) + v.positional_embedding    
-        x = v.ln_pre(x)
-        x = v.transformer(x.transpose(0, 1)).transpose(0, 1)      
-        return v.ln_post(x[:, 1:])                                 
+        # Drop the [CLS] token and apply CLIP's final layer norm to the patch tokens
+        # (older versions of transformers keep the layers inside .vision_model)
+        layers = getattr(self.clip_vision, "vision_model", self.clip_vision)
+        return layers.post_layernorm(x[:, 1:])
 
 
 
@@ -171,12 +167,17 @@ class CLIPBackbone(nn.Module):
 # Pretrained backbone that is never updated + a trainable projection to d_model
 class FrozenEncoder(nn.Module):
 
-    def __init__(self, backbone, d_model):
+    def __init__(self, backbone, d_model, n_positions=0):
         super().__init__()
 
         # Here, we freeze the backbone so that its weights are not updated during training.
         self.backbone = backbone.requires_grad_(False)
         self.projection = nn.Linear(backbone.feature_dim, d_model)
+
+        # EfficientNet gives a grid of features with no explicit position, so we add one learned
+        # vector per position, like in our ViT. CLIP already adds its own, so it uses n_positions=0.
+        self.position_embedding = nn.Parameter(torch.randn(1, n_positions, d_model) * 0.02) if n_positions else None
+
         self.norm = nn.LayerNorm(d_model)
         self.train(self.training)
 
@@ -194,7 +195,10 @@ class FrozenEncoder(nn.Module):
         # No gradients for the backbone, since it is frozen. We only want to compute gradients for the projection and norm layers.
         with torch.no_grad():
             features = self.backbone(images)
-        return self.norm(self.projection(features))
+        x = self.projection(features)
+        if self.position_embedding is not None:
+            x = x + self.position_embedding
+        return self.norm(x)
 
 
 
@@ -270,16 +274,13 @@ def build_captioner(encoder_name, vocab_size, patch_size=16, d_model=256, n_head
     elif encoder_name == "efficientnet":
         from torchvision.models import EfficientNet_V2_S_Weights, efficientnet_v2_s
         backbone = EfficientNetBackbone(efficientnet_v2_s(weights=EfficientNet_V2_S_Weights.DEFAULT))
-        encoder = FrozenEncoder(backbone, d_model)
+        encoder = FrozenEncoder(backbone, d_model, n_positions=12 * 12)  # 384x384 input -> 12x12 regions
 
     # CLIP: pretrained on a large dataset of images and text, frozen and projected to d_model.
     elif encoder_name == "clip":
-        import clip
-        if not hasattr(torch.jit, "load"):
-            # Removed in PyTorch 2.16, but the CLIP package still needs it to read its weights
-            torch.jit.load = torch.jit._serialization.load
-        model, _ = clip.load("ViT-B/32", device="cpu")  # on CPU the weights are float32
-        encoder = FrozenEncoder(CLIPBackbone(model.visual), d_model)  # the text encoder is dropped
+        from transformers import CLIPVisionModel
+        clip_vision = CLIPVisionModel.from_pretrained("openai/clip-vit-base-patch32")  # the text encoder is dropped
+        encoder = FrozenEncoder(CLIPBackbone(clip_vision), d_model)
     else:
         raise ValueError(f"unknown encoder: {encoder_name}")
 

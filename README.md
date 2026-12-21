@@ -31,24 +31,26 @@ Run every command from the repository folder. A GPU is recommended.
 
 ```bash
 # Main model: ViT from scratch, 16x16 patches, 5 captions per image
-python -m src.train --run_name vit16
+python -m src.train --encoder vit16
 
 # Baselines
-python -m src.train --run_name vit16_1cap   --n_caps 1
-python -m src.train --run_name vit32        --patch_size 32
-python -m src.train --run_name efficientnet --encoder efficientnet
-python -m src.train --run_name clip         --encoder clip
+python -m src.train --encoder vit16 --n_caps 1
+python -m src.train --encoder vit32
+python -m src.train --encoder effnet
+python -m src.train --encoder clip
 
 # Metrics on the test split (BLEU-1..4, CIDEr, BERT-Score)
-python -m src.evaluate --checkpoint checkpoints/vit16/best.pt
+python -m src.evaluate --checkpoint runs/vit16_caps5/best.pt
 
 # Tests
 python -m pytest tests
 ```
 
-Each run saves in `checkpoints/<run_name>/`: `best.pt` (lowest validation loss), `last.pt`, `history.json` (losses per epoch) and, after the evaluation, `test_results.json` (metrics and all generated captions). All the options are in `Config` in `src/train.py`.
+Each run saves in `runs/<encoder>_caps<n_caps>/`: `best.pt` (lowest validation loss), `last.pt` (model, optimizer and epoch, to continue training), `history.json` (losses per epoch) and, after the evaluation, `results_test.json` (metrics) and `predictions_test.json` (each generated caption next to its reference captions).
 
-If training is interrupted, run the same command again and it continues from the last finished epoch. In Colab, `notebook.ipynb` saves the checkpoints on Google Drive, so another group member can continue a run from a copy of its folder.
+The ViT uses the 224x224 copies in `data/Images_224`. The frozen EfficientNetV2-S and CLIP encoders read the original images and apply their own preprocessing (resize, centre crop, their normalization), see `get_encoder_transforms` in `src/dataset.py`.
+
+If training is interrupted, run the same command with `--resume runs/<encoder>_caps<n_caps>/last.pt` and it continues from the last finished epoch. In Colab, `notebook.ipynb` saves the runs on Google Drive, so another group member can continue a run from a copy of its folder.
 
 ## Results
 
