@@ -151,14 +151,14 @@ def get_transforms(mean=(0.5,)*3, std=(0.5,)*3, size=224):
     return train_tf, eval_tf
 
 
-# Return (train transform, eval transform) for the given encoder.
+# Return (train transform, eval transform) for the given encoder ("vit16", "vit32", "effnet", "clip").
 # The frozen encoders need the exact preprocessing they were trained with: resize the
 # shorter side, crop the centre, normalize. Use them on the original images, not on the
 # 224x224 ones, which are already squashed. No augmentation, so train = eval.
 def get_encoder_transforms(encoder_name):
-    if encoder_name == "vit":
+    if encoder_name.startswith("vit"):
         return get_transforms()
-    if encoder_name == "efficientnet":
+    if encoder_name == "effnet":
         size, mode, mean, std = 384, transforms.InterpolationMode.BILINEAR, IMAGENET_MEAN, IMAGENET_STD
     elif encoder_name == "clip":
         size, mode, mean, std = 224, transforms.InterpolationMode.BICUBIC, CLIP_MEAN, CLIP_STD
@@ -172,6 +172,14 @@ def get_encoder_transforms(encoder_name):
         transforms.Normalize(mean, std),
     ])
     return tf, tf
+
+
+# The ViT uses the small 224x224 copies, the pretrained encoders need the original images
+def image_dir(data_dir, encoder_name):
+    if encoder_name.startswith("vit"):
+        return Path(data_dir) / "Images_224"
+    return Path(data_dir) / "raw" / "Flicker8k_Dataset"   # the typo is in the official zip
+
 
 # One sample = one image and its filename. Used to generate captions: each test image
 # must be captioned once, while CaptionDataset repeats it for each of its captions.

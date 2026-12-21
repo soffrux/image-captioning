@@ -13,7 +13,7 @@ def left_red_right_blue(width, height):
     return image
 
 
-@pytest.mark.parametrize("encoder, size", [("efficientnet", 384), ("clip", 224)])
+@pytest.mark.parametrize("encoder, size", [("effnet", 384), ("clip", 224)])
 def test_pretrained_transform_crops_the_centre_instead_of_squashing(encoder, size):
     # In a 3:1 image the centre square is exactly the green third
     out = dataset.get_encoder_transforms(encoder)[1](left_red_right_blue(900, 300))
@@ -23,7 +23,7 @@ def test_pretrained_transform_crops_the_centre_instead_of_squashing(encoder, siz
 
 
 def test_vit_training_transform_augments_but_eval_transform_does_not():
-    train_tf, eval_tf = dataset.get_encoder_transforms("vit")
+    train_tf, eval_tf = dataset.get_encoder_transforms("vit16")
     image = left_red_right_blue(224, 224)
     assert torch.equal(eval_tf(image), eval_tf(image))
     assert not torch.equal(train_tf(image), train_tf(image))
@@ -37,7 +37,7 @@ def test_encoder_transforms_reject_unknown_encoder():
 def test_image_dataset_gives_each_image_once_with_its_name(tmp_path):
     for name in ["a.jpg", "b.jpg"]:
         Image.new("RGB", (224, 224)).save(tmp_path / name)
-    data = dataset.ImageDataset(["a.jpg", "b.jpg"], tmp_path, dataset.get_encoder_transforms("vit")[1])
+    data = dataset.ImageDataset(["a.jpg", "b.jpg"], tmp_path, dataset.get_encoder_transforms("vit16")[1])
     assert len(data) == 2
     assert data[1][0].shape == (3, 224, 224)
     assert [data[i][1] for i in range(2)] == ["a.jpg", "b.jpg"]
