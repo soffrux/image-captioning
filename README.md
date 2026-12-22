@@ -1,4 +1,9 @@
 ---
+noteId: "c6a9c890fe3a11f19eaddd14f5cb2481"
+tags: []
+
+---
+
 # Image captioning on Flickr8k
 
 This project teaches a computer to look at a photo and write one sentence about it, like *"a dog runs through the snow"*.
@@ -129,4 +134,4 @@ The notebook also draws the figures we use in the report and saves them in `runs
 |---|---|
 | Fausto Genga | TODO |
 | Luca | TODO |
-| TODO | TODO |
+| Sofia | TODO |
