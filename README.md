@@ -1,63 +1,71 @@
----
-noteId: "9ab90fe0fd7011f19eaddd14f5cb2481"
-tags: []
+# Image captioning on Flickr8k
 
----
+Deep Learning project (VUB, 2026-2027). We built an image captioning model in PyTorch: a Vision Transformer encoder and a Transformer decoder with cross-attention, both written from scratch. We compare it with four baselines. The results and figures are in the notebook and in the report.
 
-# Image Captioning (Flickr8k)
+## Requirements
 
-Image captioning with a Vision Transformer encoder and an autoregressive Transformer decoder with cross-attention, both implemented from scratch in PyTorch. Deep Learning course project.
-
-## Setup
+Python 3 and the packages in `requirements.txt`:
 
 ```bash
-git clone https://github.com/soffrux/image-captioning.git
-cd image-captioning
 pip install -r requirements.txt
+```
+
+A GPU is recommended for training. The notebook is made to run in Google Colab.
+
+## Data
+
+```bash
 python download_data.py
 ```
-In Google Colab, prefix each command with `!` (and use `%cd image-captioning` instead of `cd`).
 
-`download_data.py` downloads Flickr8k, extracts it into `data/` and resizes the images to 224x224 (`data/Images_224`). The standard splits (6000 / 1000 / 1000) are in the `Flickr_8k.*Images.txt` files.
+This downloads Flickr8k into `data/` and makes 224x224 copies of the images. We use the split files that come with the dataset (6000 train / 1000 validation / 1000 test images), which is Karpathy's split.
 
-## Structure
+## Running in Colab
 
-- `download_data.py`: dataset download and preprocessing
-- `src/dataset.py`: vocabulary, `Dataset`, `DataLoader`
-- `src/transformer.py`: attention and Transformer blocks
-- `src/models.py`: encoders (ViT, EfficientNetV2-S, CLIP), decoder, captioner
-- `src/train.py`: training loop
-- `src/evaluate.py`: BLEU-1..4, CIDEr, BERT-Score
-- `notebook.ipynb`: experiments and baselines
+Open `notebook.ipynb` in Colab, choose a GPU runtime and run all cells. The notebook clones this repository, installs the packages, downloads the data, and then trains and evaluates the five models one after the other. Everything is saved on Google Drive in `MyDrive/image-captioning/runs`. If a model is already finished there, its cell prints the saved results and does not train it again.
 
-## Usage
+## Running locally
 
-Run every command from the repository folder. A GPU is recommended.
+Training, one command per model:
 
 ```bash
-# Main model: ViT from scratch, 16x16 patches, 5 captions per image
 python -m src.train --encoder vit16
-
-# Baselines
 python -m src.train --encoder vit16 --n_caps 1
 python -m src.train --encoder vit32
 python -m src.train --encoder effnet
 python -m src.train --encoder clip
+```
 
-# Metrics on the test split (BLEU-1..4, CIDEr, BERT-Score)
+The first one is our main model: a ViT with 16x16 patches, trained on all 5 captions of each image. The other four are the baselines: only 1 caption per image, 32x32 patches, a frozen pretrained EfficientNetV2-S, and a frozen pretrained CLIP image encoder. Other options (number of epochs, batch size, learning rate) are listed with `python -m src.train --help`.
+
+Each run is saved in `runs/<encoder>_caps<n>/`. `best.pt` is the epoch with the lowest validation loss and `last.pt` is the last epoch. If training stops, you can continue it by adding `--resume runs/<encoder>_caps<n>/last.pt` to the same command.
+
+Evaluation on the test set (BLEU-1 to 4, CIDEr and BERTScore):
+
+```bash
 python -m src.evaluate --checkpoint runs/vit16_caps5/best.pt
 ```
 
-Each run saves in `runs/<encoder>_caps<n_caps>/`: `best.pt` (lowest validation loss), `last.pt` (model, optimizer and epoch, to continue training), `history.json` (losses per epoch) and, after the evaluation, `results_test.json` (metrics) and `predictions_test.json` (each generated caption next to its reference captions).
+This writes `results_test.json` (the scores) and `predictions_test.json` (the generated captions) in the same folder. The figures are made at the end of the notebook, with the functions in `src/plots.py`.
 
-The ViT uses the 224x224 copies in `data/Images_224`. The frozen EfficientNetV2-S and CLIP encoders read the original images and apply their own preprocessing (resize, centre crop, their normalization), see `get_encoder_transforms` in `src/dataset.py`.
+## Our results
 
-If training is interrupted, run the same command with `--resume runs/<encoder>_caps<n_caps>/last.pt` and it continues from the last finished epoch. In Colab, `notebook.ipynb` saves the runs on Google Drive, so another group member can continue a run from a copy of its folder.
+The `results/` folder has the output of our five runs, one folder per model: `history.json` (train and validation loss per epoch), `results_test.json` (test scores) and `predictions_test.json` (the caption the model wrote for each test image, next to the 5 human captions). The trained models themselves are not in the repository because they are too big.
 
-## Results
+## Files
 
-TODO: table with metrics for the main model and the four baselines.
+- `download_data.py`: downloads and prepares the dataset
+- `src/dataset.py`: caption cleaning, vocabulary and data loading
+- `src/transformer.py`: attention and Transformer blocks
+- `src/models.py`: the encoders, the decoder and caption generation
+- `src/train.py`: training
+- `src/evaluate.py`: test metrics
+- `src/plots.py`: figures
+- `notebook.ipynb`: runs everything and shows the results
+- `results/`: our scores, loss histories and generated captions
 
-## Authors
+## Who did what
 
-TODO
+- Fausto Genga: TODO
+- Luca: TODO
+- Sofia: TODO
