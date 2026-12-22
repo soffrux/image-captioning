@@ -233,3 +233,7 @@ docs/
 
 # Local tests, kept out of the repository
 tests/
+
+# Report draft, kept out of the repository (edited in Overleaf)
+report/
+report.zip
