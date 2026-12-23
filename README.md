@@ -54,18 +54,22 @@ The `results/` folder has the output of our five runs, one folder per model: `hi
 
 ## Files
 
-- `download_data.py`: downloads and prepares the dataset
-- `src/dataset.py`: caption cleaning, vocabulary and data loading
-- `src/transformer.py`: attention and Transformer blocks
-- `src/models.py`: the encoders, the decoder and caption generation
-- `src/train.py`: training
-- `src/evaluate.py`: test metrics
-- `src/plots.py`: figures
-- `notebook.ipynb`: runs everything and shows the results
-- `results/`: our scores, loss histories and generated captions
+The code is in the src folder. dataset.py cleans the captions, builds the vocabulary and loads the data. transformer.py has the attention and the Transformer blocks. models.py has the encoders, the decoder and the caption generation. train.py trains a model, evaluate.py computes the test scores and plots.py makes the figures.
+
+download_data.py downloads the dataset, notebook.ipynb runs everything in Colab, and the results folder has our scores, loss histories and generated captions.
 
 ## Who did what
 
-- Fausto Genga: TODO
-- Luca: TODO
-- Sofia: TODO
+**Fausto Genga:** wrote the models: our ViT encoder, the caption decoder, the frozen EfficientNetV2-S and CLIP encoders and the caption generation. Also wrote the training and evaluation scripts, the preprocessing for each encoder, the figures and the Colab notebook, and trained and evaluated the five models.
+
+<br>
+
+**Luca [surname]:** wrote the attention from scratch (multi-head attention, the causal mask and the encoder and decoder blocks), the caption encoding and data loading, and the script that downloads the data. Also set up the project and the Colab environment.
+
+<br>
+
+**Sofia [surname]:** wrote the first version of the model, training and evaluation scripts. [TODO: complete]
+
+<br>
+
+All three of us worked on the report and the presentation.
