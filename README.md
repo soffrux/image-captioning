@@ -52,6 +52,8 @@ This writes `results_test.json` (the scores) and `predictions_test.json` (the ge
 
 The `results/` folder has the output of our five runs, one folder per model: `history.json` (train and validation loss per epoch), `results_test.json` (test scores) and `predictions_test.json` (the caption the model wrote for each test image, next to the 5 human captions). The trained models themselves are not in the repository because they are too big.
 
+The `figures/` folder has the figures made by the notebook (loss curves, test scores, subject confusion matrix, caption diversity, best and worst captions, attention maps and position embeddings). They are the same as in the notebook and the report.
+
 ## Files
 
 The code is in the src folder. dataset.py cleans the captions, builds the vocabulary and loads the data. transformer.py has the attention and the Transformer blocks. models.py has the encoders, the decoder and the caption generation. train.py trains a model, evaluate.py computes the test scores and plots.py makes the figures.
